@@ -1,0 +1,512 @@
+{
+  "name": "Order Fulfillment Coordinator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aa-order",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d9989ef6-d21a-4672-852f-909df4b76df5",
+      "name": "Receive Order",
+      "webhookId": "c7cd4b1c-c024-44e0-abad-8cfcb822a2e1",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const order = $json.body ?? {};\nconst errors = [];\n\n// Check required fields\nif (!order.order_id) errors.push('Missing order_id');\nif (!order.customer?.name) errors.push('Missing customer name');\nif (!order.customer?.email) errors.push('Missing customer email');\nif (!order.items || !Array.isArray(order.items) || order.items.length === 0) {\n  errors.push('No items in order');\n}\n\n// Validate items\nif (order.items && Array.isArray(order.items)) {\n  order.items.forEach((item, i) => {\n    if (!item.product) errors.push(`Item ${i + 1}: missing product name`);\n    if (!item.quantity || item.quantity <= 0) errors.push(`Item ${i + 1}: invalid quantity`);\n    if (!item.unit_price || item.unit_price <= 0) errors.push(`Item ${i + 1}: invalid price`);\n  });\n}\n\n// Validate payment\nif (!['confirmed', 'pending'].includes(order.payment_status)) {\n  errors.push('Invalid payment status');\n}\n\nreturn {\n  json: {\n    ...order,\n    validation_passed: errors.length === 0,\n    validation_errors: errors,\n    validated_at: new Date().toISOString()\n  }\n};\n"
+      },
+      "id": "f250cc8f-55ef-4633-a243-6cb027d1b837",
+      "name": "Validate Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "645b87ff-370c-4422-8495-75fcc27a9085",
+              "leftValue": "={{ $json.validation_passed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e9114097-d058-4f42-9124-1fd6d9c4e20f",
+      "name": "Validation Check",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        480,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f069aae9-70ac-4061-855e-811b653a4450",
+              "name": "status",
+              "value": "error",
+              "type": "string"
+            },
+            {
+              "id": "7ee16a84-3ff5-41cc-a4b3-7a1ba64b2c35",
+              "name": "message",
+              "value": "Order validation failed",
+              "type": "string"
+            },
+            {
+              "id": "52e063e5-631d-470d-87a6-2f8b454c84d4",
+              "name": "errors",
+              "value": "={{ $json.validation_errors }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0d899c16-d7dc-47b9-813e-22fa9a2bc3ea",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        720,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "0294379f-f0fa-4604-af86-453c41219603",
+      "name": "Respond 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const order = $json;\nconst items = order.items.map(item => ({\n  ...item,\n  line_total: Math.round(item.quantity * item.unit_price * 100) / 100\n}));\nconst subtotal = items.reduce((sum, item) => sum + item.line_total, 0);\nconst tax_rate = 0.0775; // CA sales tax\nconst tax = Math.round(subtotal * tax_rate * 100) / 100;\nconst shipping_cost = order.shipping === 'express' ? 15.99 : 5.99;\nconst total = Math.round((subtotal + tax + shipping_cost) * 100) / 100;\n\nreturn {\n  json: {\n    ...order,\n    items_detailed: items,\n    subtotal: subtotal,\n    tax: tax,\n    shipping_cost: shipping_cost,\n    total: total,\n    processed_at: new Date().toISOString()\n  }\n};\n"
+      },
+      "id": "a309ec2e-aaa7-4347-a1de-f1e17fc11624",
+      "name": "Calculate Totals",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const order = $json;\nconst itemLines = order.items_detailed\n  .map(item => `  ${item.quantity}x ${item.product} @ $${item.unit_price} = $${item.line_total}`)\n  .join('\\n');\n\nconst slip = `\n================================\nPACKING SLIP - ${order.order_id}\n================================\nCustomer: ${order.customer.name}\nEmail:    ${order.customer.email}\nShipping: ${order.shipping}\n\nItems:\n${itemLines}\n\nSubtotal: $${order.subtotal}\nTax:      $${order.tax}\nShipping: $${order.shipping_cost}\nTOTAL:    $${order.total}\n================================\nProcessed: ${order.processed_at}\n`;\n\nreturn {\n  json: {\n    ...order,\n    packing_slip: slip.trim()\n  }\n};\n"
+      },
+      "id": "04da3f40-7dec-4524-8dbb-15bfda381ecf",
+      "name": "Generate Packing Slip",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://jsonplaceholder.typicode.com/posts",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({title: \"New Order: \" + $json.order_id, body: $json.packing_slip, userId: 1}) }}",
+        "options": {}
+      },
+      "id": "bdd5060f-1c1d-4693-9117-0fb5bece2c0a",
+      "name": "Notify Warehouse",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "position": [
+        1200,
+        208
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ { ...$('Generate Packing Slip').item.json, warehouse_notified: true } }}",
+        "options": {}
+      },
+      "id": "2efe9c5a-eada-4c6a-8ebe-1424521148c7",
+      "name": "Warehouse Notified",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1440,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ { ...$('Generate Packing Slip').item.json, warehouse_notified: false, warehouse_error: 'Notification failed after 3 tries' } }}",
+        "options": {}
+      },
+      "id": "f439506d-12ee-48d7-b485-cdc03804493e",
+      "name": "Warehouse Notification Failed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1440,
+        304
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "5b53e232-5409-48bc-99ea-92804c228acc",
+      "name": "Combine Paths",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1680,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "tajp4nNBMRG3GGJY",
+          "cachedResultName": "AA Order Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "order_id": "={{ $json.order_id }}",
+            "customer_name": "={{ $json.customer.name }}",
+            "email": "={{ $json.customer.email }}",
+            "items_count": "={{ $json.items.length }}",
+            "subtotal": "={{ $json.subtotal }}",
+            "tax": "={{ $json.tax }}",
+            "total": "={{ $json.total }}",
+            "shipping": "={{ $json.shipping }}",
+            "warehouse_notified": "={{ $json.warehouse_notified }}",
+            "processed_at": "={{ $json.processed_at }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "order_id",
+              "displayName": "order_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "customer_name",
+              "displayName": "customer_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "items_count",
+              "displayName": "items_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "subtotal",
+              "displayName": "subtotal",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "tax",
+              "displayName": "tax",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total",
+              "displayName": "total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "shipping",
+              "displayName": "shipping",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "warehouse_notified",
+              "displayName": "warehouse_notified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "processed_at",
+              "displayName": "processed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "c7669feb-3ccd-410e-9b8d-62bf508f9b8a",
+      "name": "Log Order",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'ok', order_id: $('Combine Paths').item.json.order_id, total: $('Combine Paths').item.json.total, warehouse_notified: $('Combine Paths').item.json.warehouse_notified } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "73849aa2-b242-49f4-b2cd-6a8966e89a72",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2160,
+        208
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Order": {
+      "main": [
+        [
+          {
+            "node": "Validate Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Order": {
+      "main": [
+        [
+          {
+            "node": "Validation Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validation Check": {
+      "main": [
+        [
+          {
+            "node": "Calculate Totals",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Response": {
+      "main": [
+        [
+          {
+            "node": "Respond 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Totals": {
+      "main": [
+        [
+          {
+            "node": "Generate Packing Slip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Packing Slip": {
+      "main": [
+        [
+          {
+            "node": "Notify Warehouse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Warehouse": {
+      "main": [
+        [
+          {
+            "node": "Warehouse Notified",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Warehouse Notified": {
+      "main": [
+        [
+          {
+            "node": "Combine Paths",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Warehouse Notification Failed": {
+      "main": [
+        [
+          {
+            "node": "Combine Paths",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combine Paths": {
+      "main": [
+        [
+          {
+            "node": "Log Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Order": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "errorWorkflow": "bDHHwpXr8T1NKeeS"
+  },
+  "versionId": "c9ea001b-4773-4d81-8282-82630c23de94",
+  "meta": {
+    "instanceId": "74ee99bc740c6dac711ced63f616b978808d56ad1bdf9d964ab20472df081c38"
+  },
+  "nodeGroups": [],
+  "id": "lTSNFJoWeIkpErYi",
+  "tags": []
+}
