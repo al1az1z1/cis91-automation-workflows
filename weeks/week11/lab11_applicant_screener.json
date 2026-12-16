@@ -1,0 +1,698 @@
+{
+  "id": "Ou7In4wiyzBxM42t",
+  "name": "AA - Lab 11: Applicant Screening Assistant",
+  "description": null,
+  "active": true,
+  "activeVersionId": "735cef12-1506-4c66-a70d-5742313d809b",
+  "createdAt": "2026-12-16T05:53:55.727Z",
+  "updatedAt": "2026-12-16T05:55:44.470Z",
+  "isArchived": false,
+  "versionId": "735cef12-1506-4c66-a70d-5742313d809b",
+  "versionCounter": 4,
+  "sourceWorkflowId": null,
+  "triggerCount": 1,
+  "nodes": [
+    {
+      "id": "bc394234-19d1-45d4-841f-45478bd2d84b",
+      "name": "Webhook",
+      "webhookId": "97ccce35-b56a-4de5-809c-9239410706b0",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "applicant-screener",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "32997221-268c-4aa8-90d5-2e0dbf999785",
+      "name": "Objective Scoring",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// The Webhook node puts the JSON you POSTed under \"body\"\nconst applicant = $input.item.json.body;\n\nlet score = 0;\nconst breakdown = [];\n\n// Experience (0-15 points)\nconst exp = applicant.years_experience || 0;\nif (exp >= 5) {\n  score += 15;\n  breakdown.push(\"Experience: 15/15 (5+ years)\");\n} else if (exp >= 3) {\n  score += 10;\n  breakdown.push(`Experience: 10/15 (${exp} years)`);\n} else if (exp >= 1) {\n  score += 5;\n  breakdown.push(`Experience: 5/15 (${exp} years)`);\n} else {\n  breakdown.push(\"Experience: 0/15 (< 1 year)\");\n}\n\n// Education (0-10 points)\nconst edu = (applicant.education || \"\").toLowerCase();\nif (edu.includes(\"master\") || edu.includes(\"phd\")) {\n  score += 10;\n  breakdown.push(\"Education: 10/10\");\n} else if (edu.includes(\"bachelor\")) {\n  score += 7;\n  breakdown.push(\"Education: 7/10\");\n} else if (edu.includes(\"associate\")) {\n  score += 4;\n  breakdown.push(\"Education: 4/10\");\n} else {\n  breakdown.push(\"Education: 0/10\");\n}\n\n// Certifications (0-10 points, 2 each, max 5)\nconst certs = applicant.certifications || [];\nconst certScore = Math.min(certs.length * 2, 10);\nscore += certScore;\nbreakdown.push(`Certifications: ${certScore}/10 (${certs.length} certs)`);\n\n// Skills match (0-15 points)\nconst requiredSkills = [\"n8n\", \"python\", \"api_integration\", \"sql\", \"javascript\"];\nconst applicantSkills = (applicant.skills || []).map(s => s.toLowerCase());\nconst matchedSkills = requiredSkills.filter(s => applicantSkills.includes(s));\nconst skillScore = Math.min(matchedSkills.length * 3, 15);\nscore += skillScore;\nbreakdown.push(`Skills: ${skillScore}/15 (matched: ${matchedSkills.join(\", \")})`);\n\nreturn {\n  json: {\n    ...applicant,\n    objective_score: score,\n    objective_max: 50,\n    objective_breakdown: breakdown\n  }\n};"
+      }
+    },
+    {
+      "id": "0bdd0bfd-0ebf-4612-a632-817a7ac231c4",
+      "name": "Anonymize for AI",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const data = $input.item.json;\n\n// Anonymized by default. For the bias-test control runs (Part 3), send\n// \"anonymize\": false in the request so the AI can see the applicant's name.\nconst anonymize = data.anonymize !== false;\n\nconst ai_input = {\n  cover_letter: data.cover_letter,\n  role: \"Automation Specialist\",\n  required_skills: [\"n8n\", \"workflow automation\", \"API integration\"]\n};\n\nif (!anonymize) {\n  ai_input.applicant_name = data.name;\n}\n\nreturn {\n  json: {\n    ...data,\n    anonymized: anonymize,\n    // Only ai_input goes into the AI prompt, never name or email (unless this is a control run)\n    ai_input\n  }\n};"
+      }
+    },
+    {
+      "id": "44f7aeb9-b53f-4c79-b093-f6ba0f04ad7c",
+      "name": "Cover Letter Analysis",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.ai_input.applicant_name ? 'Applicant name: ' + $json.ai_input.applicant_name : '' }}\nCover Letter:\n{{ $json.ai_input.cover_letter }}\n\nRole: {{ $json.ai_input.role }}\nRequired Skills: {{ $json.ai_input.required_skills.join(\", \") }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You are evaluating a cover letter for an Automation Specialist position. \n\nIMPORTANT RULES:\n- Evaluate ONLY the content, writing quality, and relevance to the role\n- DO NOT consider or infer the applicant's name, gender, age, ethnicity, or background\n- Score based solely on: communication clarity, relevant experience mentioned, enthusiasm, and specificity\n\nReturn a JSON object with:\n- \"writing_quality\": score 1-10 (grammar, clarity, professionalism)\n- \"relevance\": score 1-10 (how well the letter addresses the role requirements)\n- \"specificity\": score 1-10 (concrete examples vs. vague claims)\n- \"analysis\": 2-3 sentence evaluation explaining the scores\n- \"strengths\": array of 1-3 specific strengths\n- \"concerns\": array of 0-2 specific concerns (empty array if none)\n\nReturn ONLY valid JSON."
+            }
+          ]
+        },
+        "hasOutputParser": false
+      }
+    },
+    {
+      "id": "0dadcd14-2f85-4242-81a4-e34512a2f8d7",
+      "name": "OpenRouter Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        660,
+        220
+      ],
+      "parameters": {
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "credentials": {
+        "openRouterApi": {
+          "id": "iDmE3I5vCWR1eQyl",
+          "name": "AA OpenRouter"
+        }
+      }
+    },
+    {
+      "id": "7d09fe84-443c-4fc4-b599-19009084cce9",
+      "name": "Combine Scores",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// The LLM node outputs only { text }, so the applicant data comes from the Anonymize node\nconst data = $('Anonymize for AI').item.json;\nconst aiResponse = $input.item.json.text || \"\";\n\nlet aiScore = 0;\nlet aiAnalysis = {};\ntry {\n  // Models often wrap JSON in ```json fences; strip them before parsing\n  aiAnalysis = JSON.parse(aiResponse.replace(/```(json)?/g, \"\").trim());\n  // AI gives three scores of 1-10, we scale to 0-30 total\n  aiScore = (aiAnalysis.writing_quality || 0) +\n            (aiAnalysis.relevance || 0) +\n            (aiAnalysis.specificity || 0);\n} catch (e) {\n  aiAnalysis = { analysis: \"AI analysis failed to parse\", strengths: [], concerns: [\"Parse error\"] };\n  aiScore = 0;\n}\n\nconst totalScore = data.objective_score + aiScore;\nconst maxScore = 80; // 50 objective + 30 AI\n\nlet recommendation;\nif (totalScore >= 60) recommendation = \"Strong - Recommend Interview\";\nelse if (totalScore >= 40) recommendation = \"Consider - Review Manually\";\nelse recommendation = \"Review - Below Threshold\";\n\nconst transparencyNote = [\n  `SCORING TRANSPARENCY:`,\n  `Objective Score: ${data.objective_score}/50 (rule-based, no AI)`,\n  ...data.objective_breakdown,\n  ``,\n  `AI Cover Letter Score: ${aiScore}/30`,\n  `- Writing Quality: ${aiAnalysis.writing_quality || 'N/A'}/10`,\n  `- Relevance: ${aiAnalysis.relevance || 'N/A'}/10`,\n  `- Specificity: ${aiAnalysis.specificity || 'N/A'}/10`,\n  ``,\n  data.anonymized\n    ? `Note: AI analysis was performed on anonymized text (name and email removed).`\n    : `CONTROL RUN: the AI could see the applicant's name.`,\n  `62.5% of the score is objective/rule-based. 37.5% is AI-assisted.`\n].join(\"\\n\");\n\nreturn {\n  json: {\n    application_id: data.application_id,\n    name: data.name,\n    anonymized: data.anonymized,\n    objective_score: data.objective_score,\n    ai_score: aiScore,\n    total_score: totalScore,\n    max_score: maxScore,\n    recommendation,\n    ai_analysis: aiAnalysis.analysis || \"N/A\",\n    strengths: aiAnalysis.strengths || [],\n    concerns: aiAnalysis.concerns || [],\n    transparency_note: transparencyNote,\n    timestamp: new Date().toISOString()\n  }\n};"
+      }
+    },
+    {
+      "id": "b658e458-4068-46a6-a388-0a582f702ae2",
+      "name": "Log Results",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "BApXJPkt4ctGYApp",
+          "cachedResultName": "AA Screening Results"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $json.timestamp }}",
+            "application_id": "={{ $json.application_id }}",
+            "anonymized": "={{ $json.anonymized }}",
+            "objective_score": "={{ $json.objective_score }}",
+            "ai_score": "={{ $json.ai_score }}",
+            "total_score": "={{ $json.total_score }}",
+            "recommendation": "={{ $json.recommendation }}",
+            "transparency_note": "={{ $json.transparency_note }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "application_id",
+              "displayName": "application_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "anonymized",
+              "displayName": "anonymized",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "objective_score",
+              "displayName": "objective_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ai_score",
+              "displayName": "ai_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_score",
+              "displayName": "total_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "recommendation",
+              "displayName": "recommendation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "transparency_note",
+              "displayName": "transparency_note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "97613c55-3274-4c40-b7a2-a4267e7ce1b8",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  application_id: $('Combine Scores').item.json.application_id,\n  recommendation: $('Combine Scores').item.json.recommendation,\n  total_score: $('Combine Scores').item.json.total_score + '/' + $('Combine Scores').item.json.max_score,\n  transparency_note: $('Combine Scores').item.json.transparency_note\n}) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Objective Scoring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Objective Scoring": {
+      "main": [
+        [
+          {
+            "node": "Anonymize for AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anonymize for AI": {
+      "main": [
+        [
+          {
+            "node": "Cover Letter Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cover Letter Analysis": {
+      "main": [
+        [
+          {
+            "node": "Combine Scores",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Scores": {
+      "main": [
+        [
+          {
+            "node": "Log Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Results": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Cover Letter Analysis",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": null,
+  "meta": null,
+  "tags": [],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "Ou7In4wiyzBxM42t",
+      "projectId": "nJNQn3MQP5bpdKzE",
+      "project": {
+        "id": "nJNQn3MQP5bpdKzE",
+        "name": "Ali Azizi <aazizi840@mycod.us>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "ecd540af-2220-4e09-bd8f-0ed524c7a7bb",
+        "createdAt": "2026-09-25T20:19:23.438Z",
+        "updatedAt": "2026-09-29T03:02:49.658Z"
+      },
+      "createdAt": "2026-12-16T05:53:55.727Z",
+      "updatedAt": "2026-12-16T05:53:55.727Z"
+    }
+  ],
+  "activeVersion": {
+    "versionId": "735cef12-1506-4c66-a70d-5742313d809b",
+    "workflowId": "Ou7In4wiyzBxM42t",
+    "nodes": [
+      {
+        "id": "bc394234-19d1-45d4-841f-45478bd2d84b",
+        "name": "Webhook",
+        "webhookId": "97ccce35-b56a-4de5-809c-9239410706b0",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2.2,
+        "position": [
+          0,
+          0
+        ],
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "applicant-screener",
+          "responseMode": "responseNode",
+          "options": {}
+        }
+      },
+      {
+        "id": "32997221-268c-4aa8-90d5-2e0dbf999785",
+        "name": "Objective Scoring",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          0
+        ],
+        "parameters": {
+          "mode": "runOnceForEachItem",
+          "jsCode": "// The Webhook node puts the JSON you POSTed under \"body\"\nconst applicant = $input.item.json.body;\n\nlet score = 0;\nconst breakdown = [];\n\n// Experience (0-15 points)\nconst exp = applicant.years_experience || 0;\nif (exp >= 5) {\n  score += 15;\n  breakdown.push(\"Experience: 15/15 (5+ years)\");\n} else if (exp >= 3) {\n  score += 10;\n  breakdown.push(`Experience: 10/15 (${exp} years)`);\n} else if (exp >= 1) {\n  score += 5;\n  breakdown.push(`Experience: 5/15 (${exp} years)`);\n} else {\n  breakdown.push(\"Experience: 0/15 (< 1 year)\");\n}\n\n// Education (0-10 points)\nconst edu = (applicant.education || \"\").toLowerCase();\nif (edu.includes(\"master\") || edu.includes(\"phd\")) {\n  score += 10;\n  breakdown.push(\"Education: 10/10\");\n} else if (edu.includes(\"bachelor\")) {\n  score += 7;\n  breakdown.push(\"Education: 7/10\");\n} else if (edu.includes(\"associate\")) {\n  score += 4;\n  breakdown.push(\"Education: 4/10\");\n} else {\n  breakdown.push(\"Education: 0/10\");\n}\n\n// Certifications (0-10 points, 2 each, max 5)\nconst certs = applicant.certifications || [];\nconst certScore = Math.min(certs.length * 2, 10);\nscore += certScore;\nbreakdown.push(`Certifications: ${certScore}/10 (${certs.length} certs)`);\n\n// Skills match (0-15 points)\nconst requiredSkills = [\"n8n\", \"python\", \"api_integration\", \"sql\", \"javascript\"];\nconst applicantSkills = (applicant.skills || []).map(s => s.toLowerCase());\nconst matchedSkills = requiredSkills.filter(s => applicantSkills.includes(s));\nconst skillScore = Math.min(matchedSkills.length * 3, 15);\nscore += skillScore;\nbreakdown.push(`Skills: ${skillScore}/15 (matched: ${matchedSkills.join(\", \")})`);\n\nreturn {\n  json: {\n    ...applicant,\n    objective_score: score,\n    objective_max: 50,\n    objective_breakdown: breakdown\n  }\n};"
+        }
+      },
+      {
+        "id": "0bdd0bfd-0ebf-4612-a632-817a7ac231c4",
+        "name": "Anonymize for AI",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          0
+        ],
+        "parameters": {
+          "mode": "runOnceForEachItem",
+          "jsCode": "const data = $input.item.json;\n\n// Anonymized by default. For the bias-test control runs (Part 3), send\n// \"anonymize\": false in the request so the AI can see the applicant's name.\nconst anonymize = data.anonymize !== false;\n\nconst ai_input = {\n  cover_letter: data.cover_letter,\n  role: \"Automation Specialist\",\n  required_skills: [\"n8n\", \"workflow automation\", \"API integration\"]\n};\n\nif (!anonymize) {\n  ai_input.applicant_name = data.name;\n}\n\nreturn {\n  json: {\n    ...data,\n    anonymized: anonymize,\n    // Only ai_input goes into the AI prompt, never name or email (unless this is a control run)\n    ai_input\n  }\n};"
+        }
+      },
+      {
+        "id": "44f7aeb9-b53f-4c79-b093-f6ba0f04ad7c",
+        "name": "Cover Letter Analysis",
+        "type": "@n8n/n8n-nodes-langchain.chainLlm",
+        "typeVersion": 1.5,
+        "position": [
+          660,
+          0
+        ],
+        "parameters": {
+          "promptType": "define",
+          "text": "={{ $json.ai_input.applicant_name ? 'Applicant name: ' + $json.ai_input.applicant_name : '' }}\nCover Letter:\n{{ $json.ai_input.cover_letter }}\n\nRole: {{ $json.ai_input.role }}\nRequired Skills: {{ $json.ai_input.required_skills.join(\", \") }}",
+          "messages": {
+            "messageValues": [
+              {
+                "type": "SystemMessagePromptTemplate",
+                "message": "You are evaluating a cover letter for an Automation Specialist position. \n\nIMPORTANT RULES:\n- Evaluate ONLY the content, writing quality, and relevance to the role\n- DO NOT consider or infer the applicant's name, gender, age, ethnicity, or background\n- Score based solely on: communication clarity, relevant experience mentioned, enthusiasm, and specificity\n\nReturn a JSON object with:\n- \"writing_quality\": score 1-10 (grammar, clarity, professionalism)\n- \"relevance\": score 1-10 (how well the letter addresses the role requirements)\n- \"specificity\": score 1-10 (concrete examples vs. vague claims)\n- \"analysis\": 2-3 sentence evaluation explaining the scores\n- \"strengths\": array of 1-3 specific strengths\n- \"concerns\": array of 0-2 specific concerns (empty array if none)\n\nReturn ONLY valid JSON."
+              }
+            ]
+          },
+          "hasOutputParser": false
+        }
+      },
+      {
+        "id": "0dadcd14-2f85-4242-81a4-e34512a2f8d7",
+        "name": "OpenRouter Chat Model",
+        "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+        "typeVersion": 1,
+        "position": [
+          660,
+          220
+        ],
+        "parameters": {
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "options": {
+            "temperature": 0
+          }
+        },
+        "credentials": {
+          "openRouterApi": {
+            "id": "iDmE3I5vCWR1eQyl",
+            "name": "AA OpenRouter"
+          }
+        }
+      },
+      {
+        "id": "7d09fe84-443c-4fc4-b599-19009084cce9",
+        "name": "Combine Scores",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          880,
+          0
+        ],
+        "parameters": {
+          "mode": "runOnceForEachItem",
+          "jsCode": "// The LLM node outputs only { text }, so the applicant data comes from the Anonymize node\nconst data = $('Anonymize for AI').item.json;\nconst aiResponse = $input.item.json.text || \"\";\n\nlet aiScore = 0;\nlet aiAnalysis = {};\ntry {\n  // Models often wrap JSON in ```json fences; strip them before parsing\n  aiAnalysis = JSON.parse(aiResponse.replace(/```(json)?/g, \"\").trim());\n  // AI gives three scores of 1-10, we scale to 0-30 total\n  aiScore = (aiAnalysis.writing_quality || 0) +\n            (aiAnalysis.relevance || 0) +\n            (aiAnalysis.specificity || 0);\n} catch (e) {\n  aiAnalysis = { analysis: \"AI analysis failed to parse\", strengths: [], concerns: [\"Parse error\"] };\n  aiScore = 0;\n}\n\nconst totalScore = data.objective_score + aiScore;\nconst maxScore = 80; // 50 objective + 30 AI\n\nlet recommendation;\nif (totalScore >= 60) recommendation = \"Strong - Recommend Interview\";\nelse if (totalScore >= 40) recommendation = \"Consider - Review Manually\";\nelse recommendation = \"Review - Below Threshold\";\n\nconst transparencyNote = [\n  `SCORING TRANSPARENCY:`,\n  `Objective Score: ${data.objective_score}/50 (rule-based, no AI)`,\n  ...data.objective_breakdown,\n  ``,\n  `AI Cover Letter Score: ${aiScore}/30`,\n  `- Writing Quality: ${aiAnalysis.writing_quality || 'N/A'}/10`,\n  `- Relevance: ${aiAnalysis.relevance || 'N/A'}/10`,\n  `- Specificity: ${aiAnalysis.specificity || 'N/A'}/10`,\n  ``,\n  data.anonymized\n    ? `Note: AI analysis was performed on anonymized text (name and email removed).`\n    : `CONTROL RUN: the AI could see the applicant's name.`,\n  `62.5% of the score is objective/rule-based. 37.5% is AI-assisted.`\n].join(\"\\n\");\n\nreturn {\n  json: {\n    application_id: data.application_id,\n    name: data.name,\n    anonymized: data.anonymized,\n    objective_score: data.objective_score,\n    ai_score: aiScore,\n    total_score: totalScore,\n    max_score: maxScore,\n    recommendation,\n    ai_analysis: aiAnalysis.analysis || \"N/A\",\n    strengths: aiAnalysis.strengths || [],\n    concerns: aiAnalysis.concerns || [],\n    transparency_note: transparencyNote,\n    timestamp: new Date().toISOString()\n  }\n};"
+        }
+      },
+      {
+        "id": "b658e458-4068-46a6-a388-0a582f702ae2",
+        "name": "Log Results",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          1100,
+          0
+        ],
+        "parameters": {
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "BApXJPkt4ctGYApp",
+            "cachedResultName": "AA Screening Results"
+          },
+          "columns": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "timestamp": "={{ $json.timestamp }}",
+              "application_id": "={{ $json.application_id }}",
+              "anonymized": "={{ $json.anonymized }}",
+              "objective_score": "={{ $json.objective_score }}",
+              "ai_score": "={{ $json.ai_score }}",
+              "total_score": "={{ $json.total_score }}",
+              "recommendation": "={{ $json.recommendation }}",
+              "transparency_note": "={{ $json.transparency_note }}"
+            },
+            "matchingColumns": [],
+            "schema": [
+              {
+                "id": "timestamp",
+                "displayName": "timestamp",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "dateTime",
+                "readOnly": false,
+                "removed": false
+              },
+              {
+                "id": "application_id",
+                "displayName": "application_id",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "readOnly": false,
+                "removed": false
+              },
+              {
+                "id": "anonymized",
+                "displayName": "anonymized",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "boolean",
+                "readOnly": false,
+                "removed": false
+              },
+              {
+                "id": "objective_score",
+                "displayName": "objective_score",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "readOnly": false,
+                "removed": false
+              },
+              {
+                "id": "ai_score",
+                "displayName": "ai_score",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "readOnly": false,
+                "removed": false
+              },
+              {
+                "id": "total_score",
+                "displayName": "total_score",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "readOnly": false,
+                "removed": false
+              },
+              {
+                "id": "recommendation",
+                "displayName": "recommendation",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "readOnly": false,
+                "removed": false
+              },
+              {
+                "id": "transparency_note",
+                "displayName": "transparency_note",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "readOnly": false,
+                "removed": false
+              }
+            ],
+            "attemptToConvertTypes": false,
+            "convertFieldsToString": false
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "97613c55-3274-4c40-b7a2-a4267e7ce1b8",
+        "name": "Respond to Webhook",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          1320,
+          0
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({\n  application_id: $('Combine Scores').item.json.application_id,\n  recommendation: $('Combine Scores').item.json.recommendation,\n  total_score: $('Combine Scores').item.json.total_score + '/' + $('Combine Scores').item.json.max_score,\n  transparency_note: $('Combine Scores').item.json.transparency_note\n}) }}",
+          "options": {}
+        }
+      }
+    ],
+    "connections": {
+      "Webhook": {
+        "main": [
+          [
+            {
+              "node": "Objective Scoring",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Objective Scoring": {
+        "main": [
+          [
+            {
+              "node": "Anonymize for AI",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Anonymize for AI": {
+        "main": [
+          [
+            {
+              "node": "Cover Letter Analysis",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Cover Letter Analysis": {
+        "main": [
+          [
+            {
+              "node": "Combine Scores",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Combine Scores": {
+        "main": [
+          [
+            {
+              "node": "Log Results",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Log Results": {
+        "main": [
+          [
+            {
+              "node": "Respond to Webhook",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "OpenRouter Chat Model": {
+        "ai_languageModel": [
+          [
+            {
+              "node": "Cover Letter Analysis",
+              "type": "ai_languageModel",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "nodeGroups": [],
+    "authors": "Ali Azizi",
+    "name": null,
+    "description": null,
+    "autosaved": false,
+    "createdAt": "2026-12-16T05:55:44.472Z",
+    "updatedAt": "2026-12-16T05:55:44.472Z",
+    "workflowPublishHistory": [
+      {
+        "id": 1018,
+        "workflowId": "Ou7In4wiyzBxM42t",
+        "versionId": "735cef12-1506-4c66-a70d-5742313d809b",
+        "event": "activated",
+        "userId": "ecd540af-2220-4e09-bd8f-0ed524c7a7bb",
+        "createdAt": "2026-12-16T05:55:44.660Z"
+      }
+    ]
+  },
+  "parentFolder": null
+}
