@@ -1,0 +1,646 @@
+{
+  "name": "01_Customer_Feedback_Main",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "customer-feedback-form",
+        "formTitle": "Customer Feedback",
+        "formDescription": "Tell us about your experience with our product or support team.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Name",
+              "placeholder": "Your name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Email",
+              "fieldType": "email",
+              "placeholder": "you@example.com",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Rating (1-5)",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "1"
+                  },
+                  {
+                    "option": "2"
+                  },
+                  {
+                    "option": "3"
+                  },
+                  {
+                    "option": "4"
+                  },
+                  {
+                    "option": "5"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Feedback",
+              "fieldType": "textarea",
+              "placeholder": "What happened?",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "4cf8cf47-53a3-4b36-94d5-48897b058693",
+      "name": "Feedback Form",
+      "webhookId": "0b6d73ed-f50c-4dcf-9682-dfbcf1191735",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "customer-feedback",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "99103692-7f41-4b26-b1e3-2405d58eeeae",
+      "name": "Feedback Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        464
+      ],
+      "webhookId": "078a183c-179b-4c7c-b17f-fd243cc8f5b1",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "e3yQW2NSsVMVHac7",
+          "name": "Feedback Webhook Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json || {};\nconst isWebhook = !!(input.headers || input.body);\nconst payload = isWebhook ? (input.body && typeof input.body === 'object' ? input.body : {}) : input;\n\nconst lookup = {};\nfor (const key of Object.keys(payload)) {\n  lookup[String(key).toLowerCase().trim()] = payload[key];\n}\n\nconst pick = (...keys) => {\n  for (const key of keys) {\n    const value = lookup[String(key).toLowerCase()];\n    if (value !== undefined && value !== null && String(value).trim() !== '') return value;\n  }\n  return undefined;\n};\n\nconst rawText = String(pick('feedback_text', 'feedback text', 'feedback', 'raw_text', 'text', 'message', 'comment') || '').trim();\nif (rawText.length < 3) {\n  throw new Error('Feedback text is required and must contain at least 3 characters');\n}\n\nconst email = String(pick('email', 'e-mail', 'customer_email', 'from', 'sender') || 'anonymous@example.com').trim();\nconst name = String(pick('name', 'full name', 'customer_name', 'from_name') || 'Anonymous').trim();\nconst ratingRaw = pick('rating (1-5)', 'rating', 'stars', 'score');\nlet rating = null;\nif (ratingRaw !== undefined) {\n  const parsed = Number(String(ratingRaw).replace(/[^0-9.]/g, ''));\n  rating = isFinite(parsed) ? Math.min(5, Math.max(1, Math.round(parsed))) : null;\n}\n\nconst feedbackId = 'FB-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();\n\nreturn [{\n  json: {\n    feedback_id: feedbackId,\n    source: isWebhook ? 'webhook' : 'form',\n    customer_name: name.slice(0, 120),\n    customer_email: email.slice(0, 180),\n    raw_text: rawText.slice(0, 2000),\n    rating: rating,\n    received_at: new Date().toISOString(),\n  },\n}];\n"
+      },
+      "id": "c9fe7934-d008-412a-a069-65ebb2f2fc36",
+      "name": "Normalize Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "kn3w3jsARx7JAmSu",
+          "cachedResultName": "02_Analyze_Feedback_Sub"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "dde5d079-9c29-4fd3-a1f9-57191e192080",
+      "name": "Call Analysis Sub-Workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "position": [
+        528,
+        304
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8beee151-baec-423f-95d4-a93b377201dc",
+              "leftValue": "={{ $json.analysis?.sentiment }}",
+              "rightValue": "negative",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "8c1dc04e-fb08-469b-b9bd-4a8f2cf623ae",
+              "leftValue": "={{ $json.analysis?.urgency }}",
+              "rightValue": "high",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "b4d4f76f-73c9-42bc-923b-1b4156497b14",
+              "leftValue": "={{ Number($json.rating === null || $json.rating === undefined ? 5 : $json.rating) }}",
+              "rightValue": 2,
+              "operator": {
+                "type": "number",
+                "operation": "lte"
+              }
+            },
+            {
+              "id": "b5ff532d-25da-410a-a2a5-69f3280ea7b1",
+              "leftValue": "={{ $json.analysis === undefined || $json.analysis === null ? 'missing' : 'present' }}",
+              "rightValue": "missing",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "d339cfde-1110-4777-a46c-8ee4bdf399a5",
+      "name": "Critical Or Negative?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        784,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json || {};\nconst analysis = d.analysis || {};\nconst received = d.received_at || new Date().toISOString();\n\nreturn [{\n  json: {\n    feedback_id: d.feedback_id,\n    source: d.source,\n    customer_email: d.customer_email,\n    raw_text: d.raw_text,\n    rating: d.rating,\n    sentiment: analysis.sentiment || 'neutral',\n    urgency: analysis.urgency || 'medium',\n    themes: JSON.stringify(analysis.themes || []),\n    actionable_insight: analysis.actionable_insight || 'Automatic analysis unavailable; logged without model insight.',\n    status: 'AUTO_LOGGED',\n    received_at: received,\n    resolved_at: received,\n    resolution_minutes: 0,\n    route: 'auto_logged',\n    analysis_valid: analysis.valid !== false,\n  },\n}];\n"
+      },
+      "id": "1087d978-7224-48c5-b3e5-84cd8e104b1b",
+      "name": "Format Auto Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "p6MqPp7jnpha4daH",
+          "cachedResultName": "Feedback Audit Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "feedback_id": "={{ $json.feedback_id }}",
+            "source": "={{ $json.source }}",
+            "customer_email": "={{ $json.customer_email }}",
+            "raw_text": "={{ $json.raw_text }}",
+            "rating": "={{ $json.rating }}",
+            "sentiment": "={{ $json.sentiment }}",
+            "urgency": "={{ $json.urgency }}",
+            "themes": "={{ $json.themes }}",
+            "actionable_insight": "={{ $json.actionable_insight }}",
+            "status": "={{ $json.status }}",
+            "received_at": "={{ $json.received_at }}",
+            "resolved_at": "={{ $json.resolved_at }}",
+            "resolution_minutes": "={{ $json.resolution_minutes }}"
+          },
+          "matchingColumns": []
+        },
+        "options": {}
+      },
+      "id": "93d23aa4-24ac-4dee-b733-33799039dd5e",
+      "name": "Log Auto Feedback",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1312,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ntfy.sh",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => {\n  const d = $json;\n  const analysis = d.analysis || {};\n  const base = $execution.resumeUrl || '';\n  const sep = base.indexOf('?') === -1 ? '?' : '&';\n  const link = (decision) => (base ? base + sep + 'decision=' + decision : 'resume link unavailable');\n  const message = [\n    'Feedback ' + d.feedback_id + ' from ' + d.source + ' requires human review.',\n    'Rating: ' + (d.rating === null || d.rating === undefined ? 'not provided' : d.rating) + ' | sentiment: ' + analysis.sentiment + ' | urgency: ' + analysis.urgency,\n    'Themes: ' + (((analysis.themes || []).join(', ')) || 'none'),\n    'Insight: ' + (analysis.actionable_insight || 'not available'),\n    'Text: ' + String(d.raw_text || '').slice(0, 400),\n    '',\n    'APPROVE: ' + link('APPROVE'),\n    'ESCALATE: ' + link('ESCALATE'),\n    'DISMISS: ' + link('DISMISS'),\n  ].join('\\n');\n  return JSON.stringify({ topic: 'n8n-feedback-critical', title: 'Action required: ' + d.feedback_id, priority: 5, tags: ['rotating_light'], message: message });\n})() }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "590a8b3a-04ba-48e6-8bf6-56e11e88bab7",
+      "name": "Notify Reviewer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "position": [
+        1040,
+        480
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "limitWaitTime": true,
+        "resumeAmount": 2,
+        "options": {}
+      },
+      "id": "a2c9b9d6-f7b4-4efb-a760-5318b41a1d13",
+      "name": "Wait For Human Decision",
+      "webhookId": "0a64229f-2ae2-4902-b5f6-26c6b5f2c699",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1312,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const feedback = $('Call Analysis Sub-Workflow').first().json || {};\nconst waitPayload = $input.first().json || {};\nconst analysis = feedback.analysis || {};\n\nconst decisionFrom = (obj) => {\n  if (!obj) return '';\n  if (obj.query && obj.query.decision) return String(obj.query.decision);\n  if (obj.body && obj.body.decision) return String(obj.body.decision);\n  if (obj.decision) return String(obj.decision);\n  return '';\n};\n\nconst decision = decisionFrom(waitPayload).toUpperCase();\nconst STATUS_MAP = { APPROVE: 'APPROVED', ESCALATE: 'ESCALATED', DISMISS: 'DISMISSED' };\nconst status = STATUS_MAP[decision] || 'DISMISSED';\nconst humanDecision = decision || 'TIMEOUT';\n\nconst resolvedAt = new Date();\nconst receivedAt = new Date(feedback.received_at || resolvedAt.toISOString());\nconst resolutionMinutes = Math.max(0, Math.round(((resolvedAt.getTime() - receivedAt.getTime()) / 60000) * 100) / 100);\n\nreturn [{\n  json: {\n    feedback_id: feedback.feedback_id,\n    source: feedback.source,\n    customer_email: feedback.customer_email,\n    raw_text: feedback.raw_text,\n    rating: feedback.rating,\n    sentiment: analysis.sentiment || 'neutral',\n    urgency: analysis.urgency || 'medium',\n    themes: JSON.stringify(analysis.themes || []),\n    actionable_insight: analysis.actionable_insight || 'Automatic analysis unavailable; queued for manual review.',\n    status: status,\n    received_at: feedback.received_at,\n    resolved_at: resolvedAt.toISOString(),\n    resolution_minutes: resolutionMinutes,\n    route: 'human_review',\n    human_decision: humanDecision,\n    analysis_valid: analysis.valid !== false,\n  },\n}];\n"
+      },
+      "id": "b377bb2b-817d-4284-b875-653f30409222",
+      "name": "Compute Resolution",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "p6MqPp7jnpha4daH",
+          "cachedResultName": "Feedback Audit Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "feedback_id": "={{ $json.feedback_id }}",
+            "source": "={{ $json.source }}",
+            "customer_email": "={{ $json.customer_email }}",
+            "raw_text": "={{ $json.raw_text }}",
+            "rating": "={{ $json.rating }}",
+            "sentiment": "={{ $json.sentiment }}",
+            "urgency": "={{ $json.urgency }}",
+            "themes": "={{ $json.themes }}",
+            "actionable_insight": "={{ $json.actionable_insight }}",
+            "status": "={{ $json.status }}",
+            "received_at": "={{ $json.received_at }}",
+            "resolved_at": "={{ $json.resolved_at }}",
+            "resolution_minutes": "={{ $json.resolution_minutes }}"
+          },
+          "matchingColumns": []
+        },
+        "options": {}
+      },
+      "id": "02c259ed-5bb9-4a4e-bbde-eedac582da2a",
+      "name": "Log HITL Feedback",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1824,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ (() => {\n  const d = $json;\n  let themes = d.themes;\n  if (typeof themes === 'string') {\n    try { themes = JSON.parse(themes); } catch (e) { themes = String(themes).split(','); }\n  }\n  const route = d.route || (String(d.status || '').toUpperCase() === 'AUTO_LOGGED' ? 'auto_logged' : 'human_review');\n  return {\n    feedback_id: d.feedback_id,\n    status: d.status,\n    sentiment: d.sentiment,\n    urgency: d.urgency,\n    themes: themes,\n    actionable_insight: d.actionable_insight,\n    rating: d.rating,\n    human_review: route === 'human_review',\n    resolution_minutes: d.resolution_minutes,\n    audit_logged: true,\n    audit_table: 'Feedback Audit Log',\n  };\n})() }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "dbd1c628-6772-4850-ab1c-7a341bdb16bf",
+      "name": "Respond To Caller",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2112,
+        304
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "91c555fe-0365-44c4-979c-f4527b1eb443",
+      "name": "Weekly Report Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        832
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "p6MqPp7jnpha4daH",
+          "cachedResultName": "Feedback Audit Log"
+        },
+        "returnAll": true,
+        "orderBy": true
+      },
+      "id": "32a49945-cb34-4f25-8eec-40be36f26483",
+      "name": "Read Feedback Rows",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        272,
+        832
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all()\n  .map((item) => item.json || {})\n  .filter((row) => row && Object.keys(row).length > 0 && row.feedback_id);\n\nconst total = rows.length;\nconst countBy = (field, value) => rows.filter((r) => String(r[field] || '').toUpperCase() === value).length;\n\nconst positive = countBy('sentiment', 'POSITIVE');\nconst neutral = countBy('sentiment', 'NEUTRAL');\nconst negative = countBy('sentiment', 'NEGATIVE');\nconst autoLogged = countBy('status', 'AUTO_LOGGED');\nconst approved = countBy('status', 'APPROVED');\nconst escalated = countBy('status', 'ESCALATED');\nconst dismissed = countBy('status', 'DISMISSED');\nconst pending = countBy('status', 'PENDING_REVIEW');\nconst humanReviewed = approved + escalated + dismissed;\n\nconst pct = (part) => (total > 0 ? Math.round((part / total) * 1000) / 10 : 0);\nconst completed = autoLogged + humanReviewed;\nconst responseRate = pct(completed);\nconst humanResponseRate = humanReviewed + pending > 0 ? Math.round((humanReviewed / (humanReviewed + pending)) * 1000) / 10 : 100;\n\nconst resolutionSamples = rows\n  .filter((r) => humanReviewed > 0 && Number(r.resolution_minutes) > 0)\n  .map((r) => Number(r.resolution_minutes));\nconst avgResolution = resolutionSamples.length > 0\n  ? Math.round((resolutionSamples.reduce((a, b) => a + b, 0) / resolutionSamples.length) * 100) / 100\n  : 0;\n\nconst themeCounts = {};\nfor (const row of rows) {\n  let themes = row.themes;\n  if (typeof themes === 'string') {\n    try {\n      const parsed = JSON.parse(themes);\n      themes = Array.isArray(parsed) ? parsed : String(themes).split(',');\n    } catch (e) {\n      themes = String(themes).split(',');\n    }\n  }\n  if (!Array.isArray(themes)) continue;\n  for (const raw of themes) {\n    const theme = String(raw || '').trim().toLowerCase();\n    if (theme.length === 0) continue;\n    themeCounts[theme] = (themeCounts[theme] || 0) + 1;\n  }\n}\nconst topThemes = Object.keys(themeCounts)\n  .map((theme) => ({ theme: theme, count: themeCounts[theme] }))\n  .sort((a, b) => b.count - a.count)\n  .slice(0, 5);\n\nconst summaryText = [\n  'Weekly customer feedback report',\n  'Total feedback: ' + total,\n  'Sentiment: ' + positive + ' positive (' + pct(positive) + '%), ' + neutral + ' neutral (' + pct(neutral) + '%), ' + negative + ' negative (' + pct(negative) + '%)',\n  'Resolution: ' + autoLogged + ' auto logged, ' + approved + ' approved, ' + escalated + ' escalated, ' + dismissed + ' dismissed, ' + pending + ' pending review',\n  'Response rate: ' + responseRate + '% (human review completion ' + humanResponseRate + '%)',\n  'Average human resolution time: ' + avgResolution + ' minutes',\n  'Top themes: ' + (topThemes.length > 0 ? topThemes.map((t) => t.theme + ' (' + t.count + ')').join(', ') : 'none recorded'),\n].join('\\n');\n\nconst chartPayload = {\n  chart: {\n    type: 'bar',\n    data: {\n      labels: ['Positive', 'Neutral', 'Negative'],\n      datasets: [{\n        label: 'Feedback by sentiment',\n        data: [positive, neutral, negative],\n        backgroundColor: ['#16a34a', '#64748b', '#dc2626'],\n        borderWidth: 0,\n      }],\n    },\n    options: {\n      plugins: {\n        title: { display: true, text: 'Customer feedback sentiment - weekly report' },\n        legend: { display: false },\n      },\n      scales: {\n        y: { beginAtZero: true, ticks: { precision: 0 } },\n      },\n    },\n  },\n  version: '4',\n  width: 760,\n  height: 380,\n  backgroundColor: 'white',\n  format: 'png',\n};\n\nreturn [{\n  json: {\n    generated_at: new Date().toISOString(),\n    total_feedback: total,\n    sentiment_breakdown: { positive: positive, neutral: neutral, negative: negative },\n    sentiment_percent: { positive: pct(positive), neutral: pct(neutral), negative: pct(negative) },\n    status_breakdown: { auto_logged: autoLogged, approved: approved, escalated: escalated, dismissed: dismissed, pending: pending },\n    response_rate_pct: responseRate,\n    human_review_completion_pct: humanResponseRate,\n    avg_resolution_minutes: avgResolution,\n    top_themes: topThemes,\n    summary_text: summaryText,\n    chart_payload: chartPayload,\n  },\n}];\n"
+      },
+      "id": "356bba7a-fcd0-4334-bc86-32d8765123f1",
+      "name": "Aggregate KPIs & Chart Spec",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "alwaysOutputData": true,
+      "position": [
+        528,
+        832
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://quickchart.io/chart/create",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.chart_payload) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a62d4f67-c467-4a5c-bc70-1b88bd6287a6",
+      "name": "Create Chart",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "position": [
+        784,
+        832
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ntfy.sh",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => {\n  const chart = $json || {};\n  const kpi = $('Aggregate KPIs & Chart Spec').first().json;\n  const chartUrl = chart.url || 'chart URL unavailable';\n  return JSON.stringify({\n    topic: 'n8n-feedback-weekly',\n    title: 'Weekly customer feedback report',\n    priority: 3,\n    tags: ['bar_chart'],\n    message: kpi.summary_text + '\\n\\nChart: ' + chartUrl,\n  });\n})() }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "e993cdf7-843c-4bb0-93e6-94a9299dfa62",
+      "name": "Send Weekly Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "position": [
+        1040,
+        832
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Feedback Form": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feedback Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "Call Analysis Sub-Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Analysis Sub-Workflow": {
+      "main": [
+        [
+          {
+            "node": "Critical Or Negative?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Critical Or Negative?": {
+      "main": [
+        [
+          {
+            "node": "Notify Reviewer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Auto Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Auto Log": {
+      "main": [
+        [
+          {
+            "node": "Log Auto Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Auto Feedback": {
+      "main": [
+        [
+          {
+            "node": "Respond To Caller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Reviewer": {
+      "main": [
+        [
+          {
+            "node": "Wait For Human Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait For Human Decision": {
+      "main": [
+        [
+          {
+            "node": "Compute Resolution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Resolution": {
+      "main": [
+        [
+          {
+            "node": "Log HITL Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log HITL Feedback": {
+      "main": [
+        [
+          {
+            "node": "Respond To Caller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Report Schedule": {
+      "main": [
+        [
+          {
+            "node": "Read Feedback Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Feedback Rows": {
+      "main": [
+        [
+          {
+            "node": "Aggregate KPIs & Chart Spec",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate KPIs & Chart Spec": {
+      "main": [
+        [
+          {
+            "node": "Create Chart",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Chart": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "saveManualExecutions": true,
+    "errorWorkflow": "mIJvs5sDGg0CCGpo",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "4a42d41f-0797-4f6c-a7ee-4768ea9cf7ff",
+  "meta": {
+    "instanceId": "74ee99bc740c6dac711ced63f616b978808d56ad1bdf9d964ab20472df081c38"
+  },
+  "nodeGroups": [],
+  "id": "3hW5cquHYJVK50yx",
+  "tags": []
+}

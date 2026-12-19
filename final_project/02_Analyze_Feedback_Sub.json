@@ -1,0 +1,205 @@
+{
+  "name": "02_Analyze_Feedback_Sub",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "110d5be6-15e7-40fd-8087-c4e66b6f6a6f",
+      "name": "When Executed By Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Title",
+              "value": "Customer Feedback Analyzer"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'deepseek/deepseek-v4.1-flash-1017',\n  temperature: 0.1,\n  response_format: { type: 'json_object' },\n  messages: [\n    { role: 'system', content: 'You are a customer experience analyst. Reply with a single JSON object and nothing else.' },\n    { role: 'user', content: 'Analyze the customer feedback below.\\n\\nRating: ' + ($json.rating === null || $json.rating === undefined ? 'not provided' : $json.rating) + '\\nChannel: ' + ($json.source || 'unknown') + '\\nFeedback: ' + ($json.raw_text || '') + '\\n\\nReturn JSON with these keys only: sentiment (positive | neutral | negative), urgency (low | medium | high), themes (array of 1 to 3 short lowercase tags such as billing, support, delivery, onboarding, pricing, quality), actionable_insight (one concise sentence the support or product team can act on).' }\n  ]\n}) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "5f8451c6-0927-48c2-9677-26c3cee5f9fa",
+      "name": "Analyze Feedback LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "position": [
+        288,
+        304
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "iDmE3I5vCWR1eQyl",
+          "name": "AA OpenRouter"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "function stripFences(value) {\n  if (value === null || value === undefined) return null;\n  if (typeof value === 'object') return value;\n  let text = String(value).trim();\n  text = text.replace(/^```(?:json|JSON)?/i, '').replace(/```$/, '').trim();\n  const start = text.indexOf('{');\n  const end = text.lastIndexOf('}');\n  if (start !== -1 && end !== -1 && end > start) text = text.slice(start, end + 1);\n  try {\n    return JSON.parse(text);\n  } catch (e) {\n    return null;\n  }\n}\n\nconst response = $input.first().json || {};\nlet content = null;\nif (response.choices && response.choices[0] && response.choices[0].message) {\n  content = response.choices[0].message.content;\n} else if (response.content !== undefined) {\n  content = response.content;\n} else if (response.output !== undefined) {\n  content = response.output;\n}\n\nconst parsed = stripFences(content);\nconst SENTIMENTS = ['positive', 'neutral', 'negative'];\nconst URGENCIES = ['low', 'medium', 'high'];\nconst issues = [];\n\nlet sentiment = parsed ? String(parsed.sentiment || '').toLowerCase().trim() : '';\nif (SENTIMENTS.indexOf(sentiment) === -1) {\n  if (parsed) issues.push('sentiment missing or out of range');\n  sentiment = null;\n}\n\nlet urgency = parsed ? String(parsed.urgency || '').toLowerCase().trim() : '';\nif (URGENCIES.indexOf(urgency) === -1) {\n  if (parsed) issues.push('urgency missing or out of range');\n  urgency = null;\n}\n\nlet themes = [];\nif (parsed && Array.isArray(parsed.themes)) {\n  themes = parsed.themes\n    .map((t) => String(t || '').toLowerCase().replace(/[^a-z0-9 _\\-]/g, '').trim())\n    .filter((t) => t.length > 0)\n    .slice(0, 3);\n} else if (parsed && typeof parsed.themes === 'string') {\n  themes = parsed.themes.split(/[,;]/).map((t) => t.trim().toLowerCase()).filter((t) => t.length > 0).slice(0, 3);\n}\nif (themes.length === 0 && parsed) issues.push('themes missing or empty');\n\nlet insight = parsed ? String(parsed.actionable_insight || '').trim() : '';\nif (!insight) {\n  if (parsed) issues.push('actionable_insight missing');\n  insight = null;\n}\n\nconst valid = !!(parsed && sentiment && urgency && themes.length > 0 && insight);\n\nreturn [{\n  json: {\n    valid: valid,\n    issues: issues,\n    raw_model_output: typeof content === 'string' ? content.slice(0, 1000) : null,\n    analysis: {\n      sentiment: sentiment,\n      urgency: urgency,\n      themes: themes,\n      actionable_insight: insight ? insight.slice(0, 400) : null,\n    },\n  },\n}];\n"
+      },
+      "id": "ad34b946-993f-463a-aa97-95a4d2db24a2",
+      "name": "Parse And Validate Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        544,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6db1520e-5fc6-4011-a182-e186d8933621",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1ddf657e-3076-42d5-b9d0-095be7062d29",
+      "name": "Is Analysis Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        800,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const source = $('When Executed By Another Workflow').first().json || {};\nconst parsed = $('Parse And Validate Analysis').first().json || {};\nconst a = parsed.analysis || {};\n\nreturn [{\n  json: Object.assign({}, source, {\n    analysis: {\n      sentiment: a.sentiment,\n      urgency: a.urgency,\n      themes: a.themes,\n      actionable_insight: a.actionable_insight,\n      valid: true,\n      source: 'openrouter',\n    },\n  }),\n}];\n"
+      },
+      "id": "755c99c4-7e70-4398-83e5-a8a4368f678f",
+      "name": "Return Enriched Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1072,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const source = $('When Executed By Another Workflow').first().json || {};\nconst parsed = $('Parse And Validate Analysis').first().json || {};\nconst a = parsed.analysis || {};\n\nconst fallback = {\n  sentiment: ['positive', 'neutral', 'negative'].indexOf(a.sentiment) === -1 ? 'neutral' : a.sentiment,\n  urgency: ['low', 'medium', 'high'].indexOf(a.urgency) === -1 ? 'medium' : a.urgency,\n  themes: Array.isArray(a.themes) && a.themes.length > 0 ? a.themes.slice(0, 3) : ['unparsed'],\n  actionable_insight: a.actionable_insight || 'Automatic analysis was unavailable; queue this feedback for manual review.',\n  valid: false,\n  source: 'fallback',\n  issues: parsed.issues || [],\n};\n\nreturn [{ json: Object.assign({}, source, { analysis: fallback }) }];\n"
+      },
+      "id": "722313ab-6784-4473-9eb6-35ea558976d8",
+      "name": "Return Safe Fallback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1072,
+        448
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When Executed By Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Analyze Feedback LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Feedback LLM": {
+      "main": [
+        [
+          {
+            "node": "Parse And Validate Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse And Validate Analysis": {
+      "main": [
+        [
+          {
+            "node": "Is Analysis Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Analysis Valid?": {
+      "main": [
+        [
+          {
+            "node": "Return Enriched Payload",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Safe Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "errorWorkflow": "mIJvs5sDGg0CCGpo"
+  },
+  "versionId": "8993d1a1-7b23-48cb-855d-b558f24527a8",
+  "meta": {
+    "instanceId": "74ee99bc740c6dac711ced63f616b978808d56ad1bdf9d964ab20472df081c38"
+  },
+  "nodeGroups": [],
+  "id": "kn3w3jsARx7JAmSu",
+  "tags": []
+}

@@ -1,0 +1,131 @@
+{
+  "name": "03_Error_Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "21a82a89-e206-4e22-be4d-19fa78ba818e",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json || {};\nconst execution = e.execution || {};\nconst workflow = e.workflow || {};\nconst wrapped = execution.error || {};\nconst direct = e.error || {};\nconst node = e.node || {};\n\nconst nodeName = node.name || execution.lastNodeExecuted || (e.trigger && e.trigger.node && e.trigger.node.name) || 'unknown-node';\nconst rawMessage = wrapped.message || direct.message || (typeof e.error === 'string' ? e.error : '') || 'Unknown error';\nconst errorMessage = String(rawMessage).slice(0, 1200);\n\nconst record = {\n  workflow_name: workflow.name || 'unknown-workflow',\n  node_name: String(nodeName),\n  error_message: errorMessage,\n  execution_id: execution.id !== undefined ? String(execution.id) : 'unknown',\n  timestamp: new Date().toISOString(),\n};\n\nrecord.alert_text = 'Feedback workflow failure | ' + record.workflow_name + ' | node: ' + record.node_name +\n  ' | execution: ' + record.execution_id + ' | ' + errorMessage;\n\nreturn [{ json: record }];\n"
+      },
+      "id": "ed84e25c-c9d9-48ba-9356-e4eb57bfdfb5",
+      "name": "Format Error Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "fgWAlcbvRHQDd5YP",
+          "cachedResultName": "Feedback Error Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_name": "={{ $json.workflow_name }}",
+            "node_name": "={{ $json.node_name }}",
+            "error_message": "={{ $json.error_message }}",
+            "execution_id": "={{ $json.execution_id }}",
+            "timestamp": "={{ $json.timestamp }}"
+          },
+          "matchingColumns": []
+        },
+        "options": {}
+      },
+      "id": "cd12bf67-8e2b-46a8-bee7-96505ef3ba09",
+      "name": "Log Error To Table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        528,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ntfy.sh",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: 'n8n-feedback-ops-alerts', title: 'Feedback workflow failure', message: $json.alert_text, priority: 4, tags: ['warning'] }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "27458cd8-7f00-402e-87d1-127c929e486b",
+      "name": "Alert On Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "position": [
+        784,
+        304
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error Record": {
+      "main": [
+        [
+          {
+            "node": "Log Error To Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Error To Table": {
+      "main": [
+        [
+          {
+            "node": "Alert On Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "bea201bb-523c-4f9f-81bc-1e386a38591d",
+  "meta": {
+    "instanceId": "74ee99bc740c6dac711ced63f616b978808d56ad1bdf9d964ab20472df081c38"
+  },
+  "nodeGroups": [],
+  "id": "mIJvs5sDGg0CCGpo",
+  "tags": []
+}

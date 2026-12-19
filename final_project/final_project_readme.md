@@ -1,0 +1,3 @@
+# Customer Feedback Analyzer
+
+This n8n project collects customer feedback from forms and webhooks, uses an LLM sub-workflow to extract sentiment, urgency, and themes, and sends critical or negative reviews to a human before logging everything to n8n Data Tables. To run it, import the three JSON files from `final_project/workflows/`, add your OpenRouter and Webhook Header Auth credentials, and trigger a test run through the Feedback Form, the `/webhook/customer-feedback` endpoint, or the Weekly Report Schedule node. Full setup details, prompts, governance scores, and test cases are in [`documentation.md`](./documentation.md).
