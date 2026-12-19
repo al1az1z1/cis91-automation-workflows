@@ -6,28 +6,21 @@
 ## Problem Statement
 Teams get customer feedback from forms, APIs, and emails, and reading everything by hand takes too much time. When a really angry customer or urgent bug report comes in, it can sit unread for days. Support and product teams benefit from this system because good or neutral reviews are logged automatically, while serious issues trigger an immediate alert for human review.
 
-## Architecture Diagram
-
+### Architecture Diagram
 ```text
-[Form Trigger] ──┐
-                 ├──► [Normalize Input] ──► [Execute Sub-Workflow: 02_Analyze_Feedback_Sub]
-[Webhook Trigger]┘                                    │
-                                                      ▼
-                                         [OpenRouter LLM + Validation]
-                                                      │
-                                                      ▼
-                                          [If: Critical or Negative?]
-                                           ├── No  ──► [Log to Feedback Audit Log] ──► [Respond 200]
-                                           └── Yes ──► [ntfy.sh Alert] ──► [Wait: Human Decision]
-                                                                               │
-                                                                               ▼
-                                                                   [Compute Resolution Time]
-                                                                               │
-                                                                               ▼
-                                                                   [Log to Feedback Audit Log]
+[Feedback Form] ──┐
+                  ├──► [Normalize Input] ──► [Call Analysis Sub-Workflow]
+[Feedback Webhook]┘                                    │
+                                                       ▼
+                                          [If: Critical Or Negative?]
+                                           ├── No  ──► [Format Auto Log] ──► [Log Auto Feedback] ──► [Respond To Caller]
+                                           └── Yes ──► [Notify Reviewer (ntfy.sh)] ──► [Wait For Human Decision]
+                                                                                              │
+                                                                                              ▼
+                                                                                [Compute Resolution] ──► [Log HITL Feedback] ──► [Respond To Caller]
 
-[Weekly Schedule] ──► [Read Audit Log] ──► [Aggregate KPIs] ──► [QuickChart.io] ──► [ntfy.sh Summary]
-[01 & 02 Errors]  ──► [03_Error_Handler] ──► [Log to Feedback Error Log] ──► [ntfy.sh Ops Alert]
+[Weekly Report Schedule] ──► [Read Feedback Rows] ──► [Aggregate KPIs & Chart Spec] ──► [Create Chart (QuickChart)] ──► [Send Weekly Summary (ntfy.sh)]
+[01 & 02 Errors]         ──► [03_Error_Handler]   ──► [Format Error Record]         ──► [Log Error To Table]        ──► [Alert On Failure (ntfy.sh)]
 ```
 
 ## API List
